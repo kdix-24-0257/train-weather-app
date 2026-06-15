@@ -1,1 +1,157 @@
+function datastore() {
+  // 1. 外部スプレッドシートの設定
+  const externalSsId = '1qj1tPyCCEHdI_UqZdZOelQj7AUIQv8DJg8LhGOn1oLE'; // URLから抽出したID
+  const externalSs = SpreadsheetApp.openById(externalSsId);
+  const externalSheet = externalSs.getSheets()[0]; // 一番左のシート
+  
+  // 都市名を取得（C2セル）
+  var city = externalSheet.getRange('C2').getValue();
 
+  // APIキーと記録用シートの設定
+  const apiKey = 'f21f24f35e843f90bc46a9b3fe8a1c97';
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const mainSheetName = '今日の記録';
+
+  // --- 天気情報の取得と計算 ---
+  const weatherUrl = `https://api.openweathermap.org/data/2.5/weather?q=${city}&appid=${apiKey}&units=metric&lang=en`;
+  var weatherResponse = UrlFetchApp.fetch(weatherUrl);
+  var weatherData = JSON.parse(weatherResponse.getContentText());
+
+  var lat = weatherData.coord.lat;
+  var lon = weatherData.coord.lon;
+  const temperature = Math.floor(weatherData.main.temp);
+  const weatherDesc = weatherData.weather[0].description; 
+
+  const forecastUrl = `https://api.openweathermap.org/data/2.5/forecast?q=${city}&appid=${apiKey}&units=metric&lang=en`;
+  var forecastResponse = UrlFetchApp.fetch(forecastUrl);
+  var forecastData = JSON.parse(forecastResponse.getContentText());
+
+  var precipitationProbability = 0;
+  if (forecastData.list && forecastData.list.length > 0 && forecastData.list[0].pop !== undefined) {
+    precipitationProbability = Math.floor(forecastData.list[0].pop * 100);
+  }
+
+  const airUrl = `http://api.openweathermap.org/data/2.5/air_pollution?lat=${lat}&lon=${lon}&appid=${apiKey}`;
+  var airResponse = UrlFetchApp.fetch(airUrl);
+  var airData = JSON.parse(airResponse.getContentText());
+  var pm25 = airData.list[0].components.pm2_5;
+
+  let pollenLevelCode;
+  if (pm25 <= 12) {
+    pollenLevelCode = 0; 
+  } else if (pm25 <= 55) {
+    pollenLevelCode = 1; 
+  } else {
+    pollenLevelCode = 2; 
+  }
+
+  const rainyKeywords = ['rain', 'snow', 'thunderstorm', 'drizzle', 'shower', 'sleet']; 
+  let weatherCode;
+  if (weatherDesc.includes('clear')) { 
+    weatherCode = 0;
+  } else if (rainyKeywords.some(keyword => weatherDesc.includes(keyword))) { 
+    weatherCode = 2;
+  } else {
+    weatherCode = 1;
+  }
+  
+  const combinedStatus = (weatherCode * 3) + pollenLevelCode + 1;
+
+  // --- 変更箇所: 外部シートへの書き込み ---
+  // 「C2に出力されたもの(=天気コード)」を外部シートのB2に書き込む
+  // もし総合ステータス(G列の値)を入れたい場合は、下の weatherCode を combinedStatus に変えてください
+  externalSheet.getRange('B2').setValue(weatherCode);
+
+
+  // --- (既存) 自分の記録用シートへの書き込み ---
+  const mainSheet = ss.getSheetByName(mainSheetName) || ss.insertSheet(mainSheetName);
+  mainSheet.clearContents();
+  mainSheet.appendRow(['日時', '地域', '天気', '気温', '降水確率', '花粉レベル', '総合ステータス']); 
+  mainSheet.appendRow([
+    new Date(),
+    weatherData.name,
+    weatherCode, // C2に入る値
+    temperature,
+    precipitationProbability, 
+    pollenLevelCode, 
+    combinedStatus 
+  ]);
+}
+
+// C2: 天気コード 
+function getWeatherCodeData() {
+  const sheetName = "今日の記録";
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+  const values = sheet.getRange(2, 3, 1, 1).getValues(); 
+  return values.flat()[0]; 
+}
+
+// D2: 気温 
+function getTemperatureData() {
+  const sheetName = "今日の記録";
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+  const values = sheet.getRange(2, 4, 1, 1).getValues(); 
+  return values.flat()[0]; 
+}
+
+// E2: 降水確率
+function getPrecipitationProbabilityData() {
+  const sheetName = "今日の記録";
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+  const values = sheet.getRange(2, 5, 1, 1).getValues(); 
+  return values.flat()[0]; 
+}
+
+// F2: 花粉レベル
+function getPollenData() {
+  const sheetName = "今日の記録";
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+  const values = sheet.getRange(2, 6, 1, 1).getValues(); 
+  let flatvalue = values.flat();
+  return flatvalue[0];
+}
+//G2:　総合レベル
+function getCombinedData(){
+  const sheetName="今日の記録";
+   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
+  const values = sheet.getRange(2, 7, 1, 1).getValues(); 
+  let flatvalue = values.flat();
+  return flatvalue[0];
+}
+
+function doPost(e) {
+  
+
+  let params = JSON.parse(e.postData.getDataAsString());
+  let key = params.data || "";
+
+  let resultValue = 0;
+
+  if (key === "CombinedStatus") {
+    resultValue = getCombinedData();
+    
+  
+  } else {
+    switch (key) {
+      case "Weather":
+        resultValue = getWeatherCodeData();
+        break;
+      case "Temperature":
+        resultValue = getTemperatureData();
+        break;
+      case "Pollen":
+        resultValue = getPollenData();
+        break;
+      case "PrecipitationProbability": 
+        resultValue = getPrecipitationProbabilityData();
+        break;
+      default:
+        resultValue = ""; 
+        break;
+    }
+  }
+
+const response = { "result": resultValue }; // 名前を付けて包む
+return ContentService.createTextOutput(JSON.stringify(response))
+  .setMimeType(ContentService.MimeType.JSON);
+}
